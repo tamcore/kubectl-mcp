@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -14,14 +15,17 @@ import (
 var cfg config.Config
 
 var (
-	appVersion = "dev"
-	appCommit  = "unknown"
+	appVersion   = devVersion
+	appCommit    = unknownCommit
+	appUserAgent = modulePath + "@" + unknownCommit
 )
 
 // SetVersion sets the application version and commit for use in the MCP server.
 func SetVersion(version, commit string) {
+	info, _ := debug.ReadBuildInfo()
 	appVersion = version
-	appCommit = commit
+	appCommit = resolveCommit(commit, info)
+	appUserAgent = userAgent(version, commit, info)
 	rootCmd.Version = appVersion + " (" + appCommit + ")"
 }
 
