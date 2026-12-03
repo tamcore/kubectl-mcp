@@ -31,6 +31,7 @@ type Config struct {
 	LogLevel               string
 	LogDir                 string
 	RequireContext         bool
+	UserAgent              string
 }
 
 // Validate checks the configuration for consistency.
