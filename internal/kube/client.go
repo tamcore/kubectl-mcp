@@ -147,6 +147,9 @@ func (p *ClientPool) restConfigFor(contextName string) (*rest.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("building rest config for context %q: %w", contextName, err)
 	}
+	if p.cfg.UserAgent != "" {
+		restCfg.UserAgent = p.cfg.UserAgent
+	}
 	if p.transportWrapper != nil {
 		restCfg.WrapTransport = p.transportWrapper
 	}

@@ -27,6 +27,7 @@ var serveCmd = &cobra.Command{
 			return fmt.Errorf("configuration error: %w", err)
 		}
 
+		cfg.UserAgent = userAgent(appVersion, appCommit)
 		pool, err := kube.NewClientPool(&cfg)
 		if err != nil {
 			return fmt.Errorf("failed to initialize kube client pool: %w", err)

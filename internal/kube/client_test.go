@@ -2,6 +2,8 @@ package kube
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -318,5 +320,38 @@ func TestNewClientPool_WithoutTransportWrapper(t *testing.T) {
 
 	if pool.transportWrapper != nil {
 		t.Fatal("expected transportWrapper to be nil by default")
+	}
+}
+
+// --------------- UserAgent ---------------
+
+func TestRestConfigFor_SetsUserAgent(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "config")
+	content := `apiVersion: v1
+kind: Config
+clusters:
+- name: c
+  cluster:
+    server: https://127.0.0.1:6443
+contexts:
+- name: ctx-a
+  context:
+    cluster: c
+current-context: ctx-a
+`
+	if err := os.WriteFile(kubeconfig, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pool := newTestPool(
+		&config.Config{Kubeconfig: kubeconfig, UserAgent: "github.com/tamcore/kubectl-mcp@v1.2.3"},
+		"ctx-a", "ctx-a",
+	)
+
+	restCfg, err := pool.restConfigFor("ctx-a")
+	if err != nil {
+		t.Fatalf("restConfigFor: %v", err)
+	}
+	if restCfg.UserAgent != "github.com/tamcore/kubectl-mcp@v1.2.3" {
+		t.Fatalf("UserAgent = %q", restCfg.UserAgent)
 	}
 }
