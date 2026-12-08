@@ -1,6 +1,6 @@
 module github.com/tamcore/kubectl-mcp
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/mark3labs/mcp-go v1.8.0
