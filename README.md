@@ -10,6 +10,7 @@ lets LLMs query and manage your clusters safely.
 - **Read-only by default** — no accidental mutations
 - **Secrets redacted by default** — `.data` and `.stringData` replaced with `<redacted>`
 - **Multi-kubeconfig** — honours `KUBECONFIG` with colon-separated paths
+- **Kubeconfig hot reload** — edits to the kubeconfig files apply on the next tool call; no restart needed. An unparsable file keeps the last good config
 - **Context filtering** — allow/deny contexts via glob (`prod-*`) or regex (`/^staging-.+$/`)
 - **Explicit context mode** — `--require-context` requires every context-aware tool call to name its target kube-context
 - **Three transports** — stdio (default), SSE, and streamable-HTTP
@@ -70,7 +71,7 @@ kubectl-mcp serve --require-context --allow-write --allow-raw
 ## Configuration
 
 All flags can also be set via environment variables with a `KUBECTL_MCP_` prefix.
-`KUBECONFIG` is honoured directly.
+`KUBECONFIG` is honoured directly. The server reloads the kubeconfig files when their content changes.
 
 | Flag | Env Var | Default | Description |
 |------|---------|---------|-------------|

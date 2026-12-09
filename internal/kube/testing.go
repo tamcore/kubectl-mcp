@@ -7,10 +7,9 @@ import (
 )
 
 // NewClientPoolForTest creates a ClientPool with pre-loaded clients for testing.
+// It never reloads from disk.
 func NewClientPoolForTest(cfg *config.Config, rawConfig clientcmdapi.Config, clients map[string]*ContextClient) *ClientPool {
-	return &ClientPool{
-		cfg:       cfg,
-		rawConfig: rawConfig,
-		clients:   clients,
-	}
+	p := &ClientPool{cfg: cfg}
+	p.snap.Store(newSnapshot(rawConfig, "", clients))
+	return p
 }
