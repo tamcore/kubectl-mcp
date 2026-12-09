@@ -19,14 +19,10 @@ func newTestPool(cfg *config.Config, currentCtx string, ctxNames ...string) *Cli
 	for _, n := range ctxNames {
 		contexts[n] = &clientcmdapi.Context{}
 	}
-	return &ClientPool{
-		cfg: cfg,
-		rawConfig: clientcmdapi.Config{
-			CurrentContext: currentCtx,
-			Contexts:       contexts,
-		},
-		clients: make(map[string]*ContextClient),
-	}
+	return NewClientPoolForTest(cfg, clientcmdapi.Config{
+		CurrentContext: currentCtx,
+		Contexts:       contexts,
+	}, nil)
 }
 
 // sorted returns a sorted copy of a string slice for deterministic comparison.
@@ -342,12 +338,12 @@ current-context: ctx-a
 	if err := os.WriteFile(kubeconfig, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pool := newTestPool(
-		&config.Config{Kubeconfig: kubeconfig, UserAgent: "github.com/tamcore/kubectl-mcp@v1.2.3"},
-		"ctx-a", "ctx-a",
-	)
+	pool, err := NewClientPool(&config.Config{Kubeconfig: kubeconfig, UserAgent: "github.com/tamcore/kubectl-mcp@v1.2.3"})
+	if err != nil {
+		t.Fatalf("NewClientPool: %v", err)
+	}
 
-	restCfg, err := pool.restConfigFor("ctx-a")
+	restCfg, err := pool.restConfigFor(pool.current(), "ctx-a")
 	if err != nil {
 		t.Fatalf("restConfigFor: %v", err)
 	}

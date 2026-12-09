@@ -4,23 +4,25 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"sync/atomic"
 
 	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/tamcore/kubectl-mcp/internal/config"
 )
 
 // ClientPool manages lazily-created Kubernetes clients for multiple contexts.
+// It reloads the kubeconfig when the content of its files changes.
 type ClientPool struct {
 	cfg              *config.Config
-	rawConfig        clientcmdapi.Config
-	mu               sync.RWMutex
-	clients          map[string]*ContextClient
+	snap             atomic.Pointer[snapshot]
+	reload           bool
+	reloadMu         sync.Mutex
+	failedHash       string
 	transportWrapper func(http.RoundTripper) http.RoundTripper
 }
 
@@ -34,19 +36,13 @@ type ContextClient struct {
 
 // NewClientPool loads and merges all kubeconfig files and returns a pool.
 func NewClientPool(cfg *config.Config) (*ClientPool, error) {
-	rules := &clientcmd.ClientConfigLoadingRules{
-		Precedence: cfg.KubeconfigPaths(),
-	}
-	apiConfig, err := rules.Load()
+	s, _, err := loadSnapshot(cfg.KubeconfigPaths())
 	if err != nil {
-		return nil, fmt.Errorf("loading kubeconfig: %w", err)
+		return nil, err
 	}
-
-	return &ClientPool{
-		cfg:       cfg,
-		rawConfig: *apiConfig,
-		clients:   make(map[string]*ContextClient),
-	}, nil
+	p := &ClientPool{cfg: cfg, reload: true}
+	p.snap.Store(s)
+	return p, nil
 }
 
 // SetTransportWrapper sets an HTTP transport wrapper that will be applied to
@@ -59,7 +55,7 @@ func (p *ClientPool) SetTransportWrapper(wrapper func(http.RoundTripper) http.Ro
 // Contexts returns the list of allowed context names.
 func (p *ClientPool) Contexts() []string {
 	var names []string
-	for name := range p.rawConfig.Contexts {
+	for name := range p.current().raw.Contexts {
 		if p.cfg.IsContextAllowed(name) {
 			names = append(names, name)
 		}
@@ -69,25 +65,30 @@ func (p *ClientPool) Contexts() []string {
 
 // DefaultContext returns the effective default context name.
 func (p *ClientPool) DefaultContext() string {
+	return p.defaultContext(p.current())
+}
+
+func (p *ClientPool) defaultContext(s *snapshot) string {
 	if p.cfg.Context != "" {
 		return p.cfg.Context
 	}
-	return p.rawConfig.CurrentContext
+	return s.raw.CurrentContext
 }
 
 // ResolveContext returns the context to use: the provided name if non-empty
 // and allowed, otherwise the default.
 func (p *ClientPool) ResolveContext(requested string) (string, error) {
+	s := p.current()
 	if requested == "" {
 		if p.cfg.RequireContext {
 			return "", fmt.Errorf("context parameter is required (server started with --require-context)")
 		}
-		requested = p.DefaultContext()
+		requested = p.defaultContext(s)
 	}
 	if !p.cfg.IsContextAllowed(requested) {
 		return "", fmt.Errorf("context %q is not allowed", requested)
 	}
-	if _, ok := p.rawConfig.Contexts[requested]; !ok {
+	if _, ok := s.raw.Contexts[requested]; !ok {
 		return "", fmt.Errorf("context %q not found in kubeconfig", requested)
 	}
 	return requested, nil
@@ -95,22 +96,23 @@ func (p *ClientPool) ResolveContext(requested string) (string, error) {
 
 // ClientFor returns (or lazily creates) the clients for the given context name.
 func (p *ClientPool) ClientFor(contextName string) (*ContextClient, error) {
-	p.mu.RLock()
-	if c, ok := p.clients[contextName]; ok {
-		p.mu.RUnlock()
+	s := p.current()
+	s.mu.RLock()
+	if c, ok := s.clients[contextName]; ok {
+		s.mu.RUnlock()
 		return c, nil
 	}
-	p.mu.RUnlock()
+	s.mu.RUnlock()
 
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	// Double-check after acquiring write lock.
-	if c, ok := p.clients[contextName]; ok {
+	if c, ok := s.clients[contextName]; ok {
 		return c, nil
 	}
 
-	restCfg, err := p.restConfigFor(contextName)
+	restCfg, err := p.restConfigFor(s, contextName)
 	if err != nil {
 		return nil, err
 	}
@@ -131,18 +133,13 @@ func (p *ClientPool) ClientFor(contextName string) (*ContextClient, error) {
 		Discovery:  clientset.Discovery(),
 		RestConfig: restCfg,
 	}
-	p.clients[contextName] = cc
+	s.clients[contextName] = cc
 	return cc, nil
 }
 
-func (p *ClientPool) restConfigFor(contextName string) (*rest.Config, error) {
-	overrides := &clientcmd.ConfigOverrides{
-		CurrentContext: contextName,
-	}
-	loader := &clientcmd.ClientConfigLoadingRules{
-		Precedence: p.cfg.KubeconfigPaths(),
-	}
-	cc := clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loader, overrides)
+func (p *ClientPool) restConfigFor(s *snapshot, contextName string) (*rest.Config, error) {
+	// DeepCopy: client-go writes into shared exec provider configs.
+	cc := clientcmd.NewNonInteractiveClientConfig(*s.raw.DeepCopy(), contextName, &clientcmd.ConfigOverrides{}, nil)
 	restCfg, err := cc.ClientConfig()
 	if err != nil {
 		return nil, fmt.Errorf("building rest config for context %q: %w", contextName, err)
